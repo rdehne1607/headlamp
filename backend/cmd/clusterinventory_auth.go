@@ -348,6 +348,10 @@ func (c *HeadlampConfig) requireUserAuthentication(next http.Handler) http.Handl
 
 		c.normalizeClusterCredentials(r, clusterName, kContext)
 
+		if c.provisioning != nil && !c.provisioning.Authorize(w, r, requestBearerToken(r)) {
+			return
+		}
+
 		sharedDynamic := kContext != nil &&
 			kContext.Source == kubeconfig.DynamicCluster &&
 			kContext.SharedDynamicCluster &&

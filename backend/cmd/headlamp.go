@@ -65,6 +65,7 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/plugins"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/portforward"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/provisioning"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/serviceproxy"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/spa"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
@@ -93,6 +94,7 @@ const (
 // HeadlampConfig augments persisted and CLI configuration with runtime state
 // shared by the server's handlers.
 type HeadlampConfig struct {
+	provisioning *provisioning.Server
 	*headlampconfig.HeadlampConfig
 	// proxyURLMu guards compilation and publication of immutable matchers.
 	proxyURLMu sync.Mutex
@@ -1873,6 +1875,9 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 			return
 		}
 
+		if config.provisioning != nil && !config.provisioning.AllowSubject(w, r, idToken.Subject) {
+			return
+		}
 		resp := struct {
 			OAuth2Token   *oauth2.Token
 			IDTokenClaims *json.RawMessage // ID Token payload is just JSON.
@@ -2539,6 +2544,18 @@ func StartHeadlampServer(config *HeadlampConfig) {
 	config.ClientsetCache.Start(ctx)
 	defer config.ClientsetCache.Stop()
 
+	if path, enabled := os.LookupEnv("HEADLAMP_SCIM_CONFIG"); enabled {
+		if !config.UseInCluster || config.OidcUseAccessToken || config.UnsafeUseServiceAccountToken {
+			logger.Log(logger.LevelError, nil, nil, "SCIM requires in-cluster OIDC ID tokens")
+			return
+		}
+		config.provisioning, err = provisioning.Start(ctx, path, config.OidcIdpIssuerURL, config.OidcClientID)
+		if err != nil {
+			logger.Log(logger.LevelError, nil, err, "starting SCIM directory")
+			return
+		}
+		defer config.provisioning.Close()
+	}
 	handler, err := serverHandler(ctx, config)
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "starting cluster inventory discovery")
